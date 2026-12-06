@@ -16,6 +16,7 @@ import { coverage } from './operator/coverage.js';
 import { calibrate } from './validation/calibration.js';
 import { inventory,subset } from './data/selection.js';
 import { atomic,bounded,Reports } from './storage/reports.js';
+import { compareWithFull,continueZoom,createZoom,refineZoom,type Selection } from './validation/zoom.js';
 
 const commands={
   surface:'--data DATA --profile MODEL --time UTC [--tile N --cache N --out FILE]',
@@ -32,6 +33,9 @@ const commands={
   'compare-surfaces':'--data DATA --profile MODEL --candidate MODEL --time UTC [--threshold N]',
   coverage:'--data DATA --profile MODEL --time UTC [--arc DEGREES]',
   calibrate:'--data DATA --profile MODEL --training UTC,UTC --verification UTC [--mode station|zone]',
+  coarse:'--data DATA --profile MODEL --from UTC --to UTC [--block N --threshold N --z N --minimum N --diagonal 0|1 --out FILE]',
+  refine:'--data DATA --profile MODEL --from UTC --to UTC --input FILE [--x N --y N --columns N --rows N] [--out FILE]',
+  'compare-view':'--data DATA --profile MODEL --from UTC --to UTC --input FILE',
   inventory:'--data DATA [--from UTC --until UTC --limit N]',
   subset:'--data DATA --selection JSON --out FILE',
   save:'--data DATA --profile MODEL --time UTC --archive DIR --id NAME',
@@ -117,6 +121,33 @@ function target(args:Args) {
 function compareOptions(args:Args) {
   return {threshold:args.num('--threshold',8),z:args.num('--z',1.96),
     minimum:args.whole('--minimum',1),diagonal:args.flag('--diagonal')};
+}
+
+function viewOptions(args:Args) {
+  return {block:args.whole('--block',4),threshold:args.num('--threshold',8),z:args.num('--z',1.96),
+    minimum:args.whole('--minimum',1),diagonal:args.flag('--diagonal')};
+}
+
+function surfaces(args:Args) {
+  const obs=inputs(args);
+  const profile=model(args);
+  const from=instant(args.take('--from'),'from');
+  const to=instant(args.take('--to'),'to');
+  return {before:surface(obs,profile,from),after:surface(obs,profile,to)};
+}
+
+function selection(args:Args,grid:{columns:number;rows:number}):Selection {
+  const x=args.whole('--x',0);
+  const y=args.whole('--y',0);
+  return {x,y,columns:args.whole('--columns',grid.columns-x),rows:args.whole('--rows',grid.rows-y)};
+}
+
+function coarseSummary(report:ReturnType<typeof createZoom>) {
+  return {source:report.resultHash,settings:report.settings,counts:report.coarse.counts,
+    blocks:report.coarse.blocks.length,areas:report.coarse.areas.map(area=>({id:area.id,type:area.type,
+      blocks:area.blocks,baseCells:area.baseCells,usable:area.usable,coverage:area.coverage,
+      certain:area.certain,connection:area.connection,mean:area.mean,bounds:area.bounds})),
+    scanned:report.coarse.scanned};
 }
 
 export function run(words:string[]):unknown {
@@ -271,6 +302,42 @@ export function run(words:string[]):unknown {
         zones:selection.zones,times:selection.times});
       atomic(destination,JSON.stringify(projected.dataset)+'\n');
       return {destination,data:projected.signature,summary:inventory(projected)};
+    }
+    case 'coarse': {
+      const {before,after}=surfaces(args);
+      const options=viewOptions(args);
+      const output=args.take('--out','');
+      args.end();
+      const report=createZoom(before,after,options);
+      if(output) {
+        atomic(output,JSON.stringify(report)+'\n');
+        return {output,summary:coarseSummary(report)};
+      }
+      return report;
+    }
+    case 'refine': {
+      const {before,after}=surfaces(args);
+      const source=args.take('--input');
+      const view=object(JSON.parse(bounded(source)),'view');
+      const region=selection(args,before.grid);
+      const output=args.take('--out','');
+      args.end();
+      const base=continueZoom(view,before,after);
+      const report=refineZoom(base,[region],before,after);
+      const compared=compareWithFull(report,before,after);
+      if(output) {
+        atomic(output,JSON.stringify(report)+'\n');
+        return {output,step:report.steps.at(-1),comparison:compared};
+      }
+      return {step:report.steps.at(-1),refined:report.refined.counts,areas:report.areas,comparison:compared};
+    }
+    case 'compare-view': {
+      const {before,after}=surfaces(args);
+      const source=args.take('--input');
+      args.end();
+      const view=object(JSON.parse(bounded(source)),'view');
+      const report=continueZoom(view,before,after,{},[]);
+      return compareWithFull(report,before,after);
     }
     case 'save': {
       const {observations,profile,time}=single(args);

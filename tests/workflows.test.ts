@@ -237,3 +237,44 @@ test('CLI writes a real surface and rejects bad input without overwriting it',t=
   assert.equal(invalid.status,2);
   assert.equal(readFileSync(output,'utf8'),data);
 });
+
+test('CLI builds a coarse view, refines one side, then the other, and checks the full report',t=>{
+  const dir=folder(t);
+  const source=join(dir,'data.json');
+  const chosen=join(dir,'profile.json');
+  writeFileSync(source,JSON.stringify(input()));
+  writeFileSync(chosen,JSON.stringify(profile));
+  const command=(...args:string[])=>spawnSync(process.execPath,['dist/src/cli.js',...args],{encoding:'utf8'});
+  const fine=['--data',source,'--profile',chosen,'--from',times[0],'--to',times[1]];
+  const tuned=[...fine,'--threshold','7','--z','0.4','--minimum','1'];
+  const reuse=[...fine];
+  const coarse=join(dir,'coarse.json');
+  const first=command('coarse',...tuned,'--block','4','--out',coarse);
+  assert.equal(first.status,0,first.stderr);
+  const built=JSON.parse(first.stdout);
+  assert.equal(built.summary.scanned,35);
+  assert.ok(built.summary.areas.length>0);
+  assert.ok(built.summary.areas.every((area:{connection:string})=>area.connection==='confirmed'||area.connection==='pending'));
+  const left=join(dir,'left.json');
+  const second=command('refine',...fine,'--input',coarse,'--x','0','--y','0','--columns','4',
+    '--rows','5','--out',left);
+  assert.equal(second.status,0,second.stderr);
+  const leftReport=JSON.parse(second.stdout);
+  assert.equal(leftReport.step.addedBlocks,2);
+  assert.equal(leftReport.comparison.matchesFull,null,'an unrefined side is still open');
+  const right=join(dir,'right.json');
+  const third=command('refine',...fine,'--input',left,'--x','4','--y','0','--columns','3',
+    '--rows','5','--out',right);
+  assert.equal(third.status,0,third.stderr);
+  const rightReport=JSON.parse(third.stdout);
+  assert.equal(rightReport.step.reusedBlocks,0);
+  assert.equal(rightReport.comparison.matchesFull,true);
+  assert.equal(rightReport.comparison.refinedCells,35);
+  const compared=command('compare-view',...fine,'--input',right);
+  assert.equal(compared.status,0,compared.stderr);
+  assert.equal(JSON.parse(compared.stdout).matchesFull,true);
+  const reversed=command('refine',...reuse,'--input',right,'--x','0','--y','0','--columns','4','--rows','5');
+  assert.equal(reversed.status,0,reversed.stderr);
+  assert.equal(JSON.parse(reversed.stdout).step.addedBlocks,0);
+  assert.equal(JSON.parse(reversed.stdout).step.reusedBlocks,2);
+});

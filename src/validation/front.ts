@@ -3,8 +3,10 @@ import { integer,number,requireThat,type Grid,type Model } from '../data/contrac
 import { hash,type Observations } from '../data/samples.js';
 import { type Surface,surface } from '../operator/surface.js';
 
-type CellState='outside'|'unsupported'|'possible-cooling'|'cooling'|'possible-warming'|'warming'|'quiet';
-type ZoneType='cooling'|'warming'|'possible-cooling'|'possible-warming';
+export type CellState='outside'|'unsupported'|'possible-cooling'|'cooling'|'possible-warming'|'warming'|'quiet';
+export type ZoneType='cooling'|'warming'|'possible-cooling'|'possible-warming';
+export const cellStates:readonly CellState[]=['outside','unsupported','possible-cooling','cooling','possible-warming','warming','quiet'];
+export const zoneTypes:readonly ZoneType[]=['cooling','warming','possible-cooling','possible-warming'];
 export interface Cell {
   state:CellState;
   difference:number|null;
@@ -25,6 +27,10 @@ export interface Area {
   peak:number;
   tightest:[number,number];
   leastOverlap:number;
+}
+
+export function adjacent(index:number,width:number,height:number,diagonal:boolean,visitor:(i:number)=>void):void {
+  eachNeighbor(index,width,height,diagonal,visitor);
 }
 
 function common(a:string[],b:string[]):number {

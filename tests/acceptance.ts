@@ -7,6 +7,7 @@ import { data,profile,times } from './fixture.js';
 import { explain,surface } from '../src/operator/surface.js';
 import { changes } from '../src/validation/front.js';
 import { validation } from '../src/validation/cross.js';
+import { compareWithFull,createZoom,refineZoom } from '../src/validation/zoom.js';
 import { Reports } from '../src/storage/reports.js';
 const obs=data();
 const before=surface(obs,profile,times[0],{tile:2,cache:4});
@@ -20,15 +21,29 @@ const trusted=validation(obs,profile,times[1],'station');
 assert.equal(trusted.complete.measured,6);
 const probe=explain(obs,profile,times[1],{x:4,y:4,elevation:100});
 assert.equal(probe.prediction.state,'estimated');
+// Coarse view first, then refine one side, then the other. The final
+// hierarchy must agree with the full-resolution change report.
+const view=createZoom(before,after,{block:4,threshold:7,z:.4,minimum:1});
+assert.ok(view.coarse.blocks.length>0);
+assert.equal(view.refined.cells,0);
+const left=refineZoom(view,[{x:0,y:0,columns:4,rows:5}],before,after);
+assert.equal(compareWithFull(left,before,after).matchesFull,null);
+const both=refineZoom(left,[{x:4,y:0,columns:3,rows:5}],before,after);
+const checked=compareWithFull(both,before,after);
+assert.equal(checked.matchesFull,true);
+assert.equal(checked.mismatchedCells,0);
+assert.equal(both.refined.cells,both.grid.rows*both.grid.columns);
 const root=mkdtempSync(join(tmpdir(),'cold-grid-demo-'));
 try {
   new Reports(root).save('first-surface',before);
-  const checked=new Reports(root);
-  assert.equal(checked.get('first-surface').resultHash,before.resultHash);
-  assert.deepEqual(checked.audit(),{entries:1,objects:1});
+  const archive=new Reports(root);
+  assert.equal(archive.get('first-surface').resultHash,before.resultHash);
+  assert.deepEqual(archive.audit(),{entries:1,objects:1});
   console.log(JSON.stringify({cooling:front.counts.cooling,outside:front.counts.outside,regions:front.regions.length,
     stationsValidated:trusted.complete.measured,cacheIndependent:before.resultHash===again.resultHash,
-    archiveVerified:checked.get('first-surface').resultHash},null,2));
+    coarseBlocks:view.coarse.blocks.length,coarseAreas:view.coarse.areas.length,
+    refinedCells:both.refined.cells,hierarchyMatchesFull:checked.matchesFull,
+    archiveVerified:archive.get('first-surface').resultHash},null,2));
 } finally {
   rmSync(root,{recursive:true,force:true});
 }
